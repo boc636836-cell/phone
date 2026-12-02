@@ -348,7 +348,14 @@ async function gh(t, method, body){
     body: body ? JSON.stringify(body) : undefined,
   });
   const j = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(res.status + " " + (j.message || ""));
+  if (!res.ok){
+    const hint = res.status === 401 ? "權杖無效或已過期，請重新建立後按 ⚙ 貼上"
+      : res.status === 403 ? (method === "GET" ? "權杖沒有讀取此 repo 的權限" : "權杖沒有寫入權限")
+        + "：請確認權杖是用此 repo 擁有者帳號建立、「Repository access」有選到此 repo、「Contents」設為 Read and write"
+      : res.status === 404 ? "找不到檔案或權杖看不到此 repo（請確認 Repository access 有選到此 repo）"
+      : res.status === 409 || res.status === 422 ? "遠端檔案剛被更新，請重新整理後再試" : "";
+    throw new Error(res.status + " " + (j.message || "") + (hint ? "\n→ " + hint : ""));
+  }
   return j;
 }
 
