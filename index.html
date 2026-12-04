@@ -98,8 +98,8 @@ dialog h3{margin:0 0 8px;font-size:17px}
 </form>
 <header id="hdr" hidden>
   <h1>國防部主計局電話查詢 <small id="date"></small></h1>
-  <div class="search" id="search" hidden>
-    <input id="q" type="search" inputmode="search" autocomplete="off" placeholder="電話、分機或姓名" aria-label="搜尋">
+  <div class="search" id="search">
+    <input id="q" type="search" inputmode="search" autocomplete="off" placeholder="關鍵字：單位、姓名、號碼（空格分隔）" aria-label="搜尋">
     <button id="clear" type="button" aria-label="清除" hidden>×</button>
   </div>
   <div class="tools">
@@ -210,10 +210,26 @@ function setData(list){
 }
 
 // ---------- 搜尋顯示 ----------
-function hl(text, q){
-  if (!q) return esc(text);
-  const i = text.toLowerCase().indexOf(q);
-  return i < 0 ? esc(text) : esc(text.slice(0,i)) + "<mark>" + esc(text.slice(i, i+q.length)) + "</mark>" + esc(text.slice(i+q.length));
+const NUM_RE = /^[\d\s\-()~+]+$/;
+const isNumber = s => NUM_RE.test(s) && /\d/.test(s);
+
+// 整串都是號碼時視為一個號碼；否則以空格分成多個關鍵字（需全部符合）
+function parseQuery(raw){
+  if (!raw) return [];
+  return (isNumber(raw) ? [raw] : raw.split(/\s+/))
+    .map(t => ({s:t.toLowerCase(), d:isNumber(t) ? digits(t) : ""}));
+}
+
+function hl(text, words){
+  const low = text.toLowerCase(), on = new Array(text.length).fill(false);
+  words.forEach(w => { for (let i = low.indexOf(w); w && i >= 0; i = low.indexOf(w, i + 1)) on.fill(true, i, i + w.length); });
+  let out = "";
+  for (let i = 0, j; i < text.length; i = j){
+    for (j = i + 1; j < text.length && !on[j] === !on[i]; j++);
+    const part = esc(text.slice(i, j));
+    out += on[i] ? "<mark>" + part + "</mark>" : part;
+  }
+  return out;
 }
 
 // 數字比對時，以原字串中的數字位置標示（忽略「-」）
@@ -238,15 +254,16 @@ function numHit(n, qd){
 
 function renderView(){
   const raw = $("q").value.trim();
-  const q = raw.toLowerCase();
-  const qd = digits(raw);
-  const isNum = qd.length > 0 && /^[\d\s\-()~+]+$/.test(raw);
+  const terms = parseQuery(raw);
+  const words = terms.filter(t => !t.d).map(t => t.s);
+  const qds = terms.map(t => t.d).filter(Boolean);
+  const whole = isNumber(raw);
 
   const res = rows.filter(r => {
     if (unitFilter && r.unit !== unitFilter) return false;
-    if (!raw) return true;
-    if (isNum) return r.nums.some(n => numHit(n, qd));
-    return r.text.includes(q);
+    return terms.every(t => t.d
+      ? r.nums.some(n => numHit(n, t.d)) || (!whole && r.text.includes(t.s))
+      : r.text.includes(t.s));
   });
 
   const html = [];
@@ -254,16 +271,17 @@ function renderView(){
   res.forEach(r => {
     if (!raw && r.unit !== last){ html.push(`<h2 id="u-${esc(r.unit)}">${esc(r.unit)}</h2>`); last = r.unit; }
     const nums = r.nums.map(n => {
-      const hit = isNum && numHit(n, qd);
+      const qd = qds.find(d => numHit(n, d));
+      const hit = !!qd;
       const v = hit ? hlNum(n.v, qd) : esc(n.v);
       const inRange = hit && n.r && !n.d.includes(qd) ? ` <span class="k">含 ${esc(qd)}</span>` : "";
       const body = `<span class="k">${n.k}</span>${v}${inRange}`;
       return n.href ? `<a class="num" href="${n.href}">${body}</a>` : `<span class="num">${body}</span>`;
     }).join("");
-    html.push(`<div class="card"><div class="top"><span class="name">${isNum ? esc(r.name) : hl(r.name, q)}</span>`
-      + `<span class="unit">${isNum ? esc(r.unit) : hl(r.unit, q)}</span></div>`
+    html.push(`<div class="card"><div class="top"><span class="name">${hl(r.name, words)}</span>`
+      + `<span class="unit">${hl(r.unit, words)}</span></div>`
       + `<div class="nums">${nums}</div>`
-      + (r.note ? `<div class="note">${isNum ? esc(r.note) : hl(r.note, q)}</div>` : "")
+      + (r.note ? `<div class="note">${hl(r.note, words)}</div>` : "")
       + `</div>`);
   });
   $("list").innerHTML = html.join("") || `<div class="empty">查無「${esc(raw)}」</div>`;
@@ -275,10 +293,8 @@ const LABELS = ["單位", "姓名／職稱", "分機", "手機", "市話（☎�
 const HINTS = ["", "", "多個以「、」分隔", "", "例：8509-9203", "", ""];
 
 function matchDraft(r, raw){
-  if (!raw) return true;
-  if (r.join(" ").toLowerCase().includes(raw.toLowerCase())) return true;
-  const qd = digits(raw);
-  return qd.length > 0 && /^[\d\s\-()~+]+$/.test(raw) && r.some(f => digits(f).includes(qd));
+  const text = r.join(" ").toLowerCase();
+  return parseQuery(raw).every(t => text.includes(t.s) || (t.d && r.some(f => digits(f).includes(t.d))));
 }
 
 function renderEdit(){
